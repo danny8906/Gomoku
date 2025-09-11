@@ -193,44 +193,114 @@ class GomokuGame {
 
   // AI 移動邏輯
   getAIMove(board) {
-    let bestScore = -Infinity;
-    let bestMove = null;
     const moves = this.getPossibleMoves(board);
 
+    // 1. 最高優先級：檢查 AI 是否能獲勝
     for (const [row, col] of moves) {
-      // 模擬 AI 移動
       board[row][col] = this.AI;
-      
-      // 檢查是否獲勝
       if (this.checkWin(board, row, col, this.AI)) {
         board[row][col] = this.EMPTY;
-        return { row, col, winning: true };
+        console.log(`🏆 AI 發現獲勝位置: (${row},${col})`);
+        return { row, col, winning: true, priority: 'win' };
       }
-      
-      // 檢查是否需要阻擋玩家獲勝
+      board[row][col] = this.EMPTY;
+    }
+    
+    // 2. 第二優先級：檢查是否需要阻擋玩家獲勝
+    for (const [row, col] of moves) {
       board[row][col] = this.PLAYER;
       if (this.checkWin(board, row, col, this.PLAYER)) {
         board[row][col] = this.EMPTY;
-        return { row, col, blocking: true };
+        console.log(`🛡️ AI 阻擋玩家獲勝: (${row},${col})`);
+        return { row, col, blocking: true, priority: 'block' };
       }
-      
-      // 評估位置
+      board[row][col] = this.EMPTY;
+    }
+
+    // 3. 第三優先級：檢查 AI 四連威脅
+    for (const [row, col] of moves) {
+      board[row][col] = this.AI;
+      const aiConnections = this.countConnections(board, row, col, this.AI);
+      if (aiConnections >= 4) {
+        board[row][col] = this.EMPTY;
+        console.log(`⚡ AI 形成四連威脅: (${row},${col})`);
+        return { row, col, threat: true, priority: 'ai_threat' };
+      }
+      board[row][col] = this.EMPTY;
+    }
+
+    // 4. 第四優先級：阻擋玩家四連威脅
+    for (const [row, col] of moves) {
+      board[row][col] = this.PLAYER;
+      const playerConnections = this.countConnections(board, row, col, this.PLAYER);
+      if (playerConnections >= 4) {
+        board[row][col] = this.EMPTY;
+        console.log(`🚫 AI 阻擋玩家四連: (${row},${col})`);
+        return { row, col, blockThreat: true, priority: 'block_threat' };
+      }
+      board[row][col] = this.EMPTY;
+    }
+
+    // 5. 評估所有其他位置
+    let bestScore = -Infinity;
+    let bestMove = null;
+
+    for (const [row, col] of moves) {
+      // 評估 AI 位置
       board[row][col] = this.AI;
       let score = this.evaluatePosition(board, row, col, this.AI);
       
-      // 也考慮阻擋對手的分數
+      // 評估阻擋對手的價值
       board[row][col] = this.PLAYER;
-      score += this.evaluatePosition(board, row, col, this.PLAYER) * 0.8;
+      const blockScore = this.evaluatePosition(board, row, col, this.PLAYER);
+      score += blockScore * 0.9; // 提高阻擋權重
       
       board[row][col] = this.EMPTY;
       
       if (score > bestScore) {
         bestScore = score;
-        bestMove = { row, col };
+        bestMove = { row, col, score: score };
       }
     }
 
+    if (bestMove) {
+      console.log(`🤖 AI 選擇位置: (${bestMove.row},${bestMove.col}), 分數: ${bestMove.score}`);
+    }
+
     return bestMove;
+  }
+
+  // 計算連線數的輔助函數
+  countConnections(board, row, col, player) {
+    const directions = [[0, 1], [1, 0], [1, 1], [1, -1]];
+    let maxConnections = 1;
+    
+    for (const [dx, dy] of directions) {
+      let count = 1;
+      
+      // 正方向
+      let r = row + dx, c = col + dy;
+      while (r >= 0 && r < this.BOARD_SIZE && c >= 0 && c < this.BOARD_SIZE && 
+             board[r][c] === player) {
+        count++;
+        r += dx;
+        c += dy;
+      }
+      
+      // 反方向
+      r = row - dx;
+      c = col - dy;
+      while (r >= 0 && r < this.BOARD_SIZE && c >= 0 && c < this.BOARD_SIZE && 
+             board[r][c] === player) {
+        count++;
+        r -= dx;
+        c -= dy;
+      }
+      
+      maxConnections = Math.max(maxConnections, count);
+    }
+    
+    return maxConnections;
   }
 
   // 獲取可能的移動位置（在已有棋子附近）
@@ -343,6 +413,15 @@ async function handlePlayerMove(board, playerMove, env) {
 
 // 使用 Cloudflare AI + RAG 獲取最佳移動
 async function getAIMoveWithCloudflareAI(board, env) {
+  const game = new GomokuGame();
+  
+  // 首先進行關鍵決策檢查（獲勝和阻擋）
+  const criticalMove = checkCriticalMoves(board, game);
+  if (criticalMove) {
+    console.log(`🎯 關鍵移動: ${criticalMove.type}`);
+    return criticalMove;
+  }
+  
   try {
     // 1. 生成當前棋盤狀態的向量
     const boardVector = await generateBoardEmbedding(board, env);
@@ -350,84 +429,111 @@ async function getAIMoveWithCloudflareAI(board, env) {
     // 2. 從 Vectorize 檢索相似的棋局
     const similarGames = await retrieveSimilarGames(boardVector, env);
     
-    // 3. 構建包含棋譜知識的提示
+    // 3. 分析當前棋盤的威脅狀況
+    const threatAnalysis = analyzeBoardThreats(board);
+    
+    // 4. 構建增強的提示
     const boardDescription = describeBoardState(board);
     const gameKnowledge = formatSimilarGames(similarGames);
     
-    const prompt = `你是一個五子棋專家。請分析以下棋盤狀態並選擇最佳的下一步：
+    const prompt = `你是五子棋大師。分析棋盤並選擇最佳移動：
 
-當前棋盤狀態 (15x15，0=空格，1=玩家黑子，2=AI白子)：
+當前棋盤 (0=空格，1=黑子玩家，2=白子AI)：
 ${boardDescription}
 
-相似棋局的專家建議：
+威脅分析：
+- 玩家威脅: ${threatAnalysis.playerThreats} 個
+- AI 威脅: ${threatAnalysis.aiThreats} 個
+- 玩家最長連線: ${threatAnalysis.playerMaxConnection}
+- AI 最長連線: ${threatAnalysis.aiMaxConnection}
+
+歷史棋局參考：
 ${gameKnowledge}
 
-請考慮以下策略：
-1. 如果能直接獲勝，選擇獲勝位置
-2. 如果對手即將獲勝，阻擋對手
-3. 參考相似棋局的成功策略
-4. 尋找能形成多個威脅的位置
-5. 優先考慮中心區域
+決策優先級：
+1. 🏆 如果能五連獲勝，立即下獲勝位置
+2. 🛡️ 如果玩家即將五連，必須阻擋
+3. 🎯 如果能形成四連威脅，優先考慮
+4. ⚡ 阻擋玩家的四連威脅
+5. 📊 參考相似棋局的成功策略
+6. 🎪 形成多重威脅位置
 
-請只回答座標格式，例如：7,8
-不要包含其他文字說明。`;
+只回答座標，格式：行,列 (例如：7,8)`;
 
     const response = await env.AI.run('@cf/meta/llama-2-7b-chat-int8', {
       messages: [
-        { role: 'system', content: '你是五子棋專家，參考歷史棋局經驗做出最佳決策。' },
+        { role: 'system', content: '你是五子棋大師。優先考慮獲勝和阻擋，然後參考歷史經驗。只回答座標。' },
         { role: 'user', content: prompt }
       ],
-      max_tokens: 50,
-      temperature: 0.2
+      max_tokens: 30,
+      temperature: 0.1
     });
 
     // 解析 AI 回應
     const aiResponse = response.response.trim();
     const coords = parseAIResponse(aiResponse, board);
     
-    if (coords) {
+    if (coords && board[coords.row][coords.col] === 0) {
       return { row: coords.row, col: coords.col, aiPowered: true, ragEnhanced: true };
     }
   } catch (error) {
     console.error('RAG 增強 AI 調用失敗:', error);
   }
 
-  // 如果 RAG 失敗，回退到基本 AI
-  return await getBasicAIMove(board, env);
+  // 如果 AI 回應無效，使用傳統演算法
+  console.log('🔄 回退到傳統 AI 演算法');
+  return game.getAIMove(board);
 }
 
 // 基本 AI 移動（無 RAG）
 async function getBasicAIMove(board, env) {
-  const boardDescription = describeBoardState(board);
+  const game = new GomokuGame();
   
-  const prompt = `你是一個五子棋專家。請分析以下棋盤狀態並選擇最佳的下一步：
+  // 首先檢查關鍵移動
+  const criticalMove = checkCriticalMoves(board, game);
+  if (criticalMove) {
+    console.log(`🎯 基本AI關鍵移動: ${criticalMove.type}`);
+    return criticalMove;
+  }
+  
+  const boardDescription = describeBoardState(board);
+  const threatAnalysis = analyzeBoardThreats(board);
+  
+  const prompt = `五子棋規則：連續5個同色棋子獲勝。你是AI白子(2)，對手是黑子(1)。
 
-棋盤狀態 (15x15，0=空格，1=玩家黑子，2=AI白子)：
+棋盤狀態 (0=空格，1=黑子，2=白子)：
 ${boardDescription}
 
-請考慮以下策略：
-1. 如果能直接獲勝，選擇獲勝位置
-2. 如果對手即將獲勝，阻擋對手
-3. 尋找能形成多個威脅的位置
-4. 優先考慮中心區域
+威脅分析：
+- 黑子威脅: ${threatAnalysis.playerThreats}
+- 白子威脅: ${threatAnalysis.aiThreats}
+- 黑子最長: ${threatAnalysis.playerMaxConnection}
+- 白子最長: ${threatAnalysis.aiMaxConnection}
 
-請只回答座標格式，例如：7,8
-不要包含其他文字說明。`;
+決策原則：
+1. 🏆 能連5子立即獲勝 → 下獲勝位置
+2. 🛡️ 黑子即將連5 → 必須阻擋
+3. 🎯 能連4子形成威脅 → 優先考慮
+4. ⚡ 阻擋黑子連4 → 防守
+5. 📈 連3子擴展 → 攻擊
+6. 🎪 中心位置 → 控制
+
+只回答座標：行,列`;
 
   try {
     const response = await env.AI.run('@cf/meta/llama-2-7b-chat-int8', {
       messages: [
-        { role: 'system', content: '你是五子棋專家，只回答最佳移動座標。' },
+        { role: 'system', content: '你是五子棋AI。優先獲勝和阻擋。連續5個棋子獲勝。只回答座標。' },
         { role: 'user', content: prompt }
       ],
-      max_tokens: 50,
-      temperature: 0.3
+      max_tokens: 20,
+      temperature: 0.05
     });
 
     const aiResponse = response.response.trim();
     const coords = parseAIResponse(aiResponse, board);
     
-    if (coords) {
+    if (coords && board[coords.row][coords.col] === 0) {
       return { row: coords.row, col: coords.col, aiPowered: true };
     }
   } catch (error) {
@@ -435,7 +541,7 @@ ${boardDescription}
   }
 
   // 最後回退到傳統演算法
-  const game = new GomokuGame();
+  console.log('🔄 使用傳統演算法');
   return game.getAIMove(board);
 }
 
@@ -470,6 +576,68 @@ function parseAIResponse(response, board) {
     console.error('解析 AI 回應錯誤:', error);
     return null;
   }
+}
+
+// 檢查關鍵移動（獲勝和阻擋）
+function checkCriticalMoves(board, game) {
+  const moves = game.getPossibleMoves(board);
+  
+  // 1. 檢查 AI 是否能獲勝
+  for (const [row, col] of moves) {
+    board[row][col] = game.AI;
+    if (game.checkWin(board, row, col, game.AI)) {
+      board[row][col] = game.EMPTY;
+      return { row, col, type: 'AI獲勝', priority: 1000 };
+    }
+    board[row][col] = game.EMPTY;
+  }
+  
+  // 2. 檢查是否需要阻擋玩家獲勝
+  for (const [row, col] of moves) {
+    board[row][col] = game.PLAYER;
+    if (game.checkWin(board, row, col, game.PLAYER)) {
+      board[row][col] = game.EMPTY;
+      return { row, col, type: '阻擋玩家', priority: 999 };
+    }
+    board[row][col] = game.EMPTY;
+  }
+  
+  // 3. 檢查 AI 是否能形成四連威脅
+  for (const [row, col] of moves) {
+    board[row][col] = game.AI;
+    const connections = countMaxConnection(board, row, col, game.AI);
+    if (connections >= 4) {
+      board[row][col] = game.EMPTY;
+      return { row, col, type: 'AI四連威脅', priority: 800 };
+    }
+    board[row][col] = game.EMPTY;
+  }
+  
+  // 4. 檢查是否需要阻擋玩家四連
+  for (const [row, col] of moves) {
+    board[row][col] = game.PLAYER;
+    const connections = countMaxConnection(board, row, col, game.PLAYER);
+    if (connections >= 4) {
+      board[row][col] = game.EMPTY;
+      return { row, col, type: '阻擋玩家四連', priority: 700 };
+    }
+    board[row][col] = game.EMPTY;
+  }
+  
+  return null; // 沒有關鍵移動
+}
+
+// 分析棋盤威脅狀況
+function analyzeBoardThreats(board) {
+  const connections = analyzeConnections(board);
+  const threats = analyzeThreat(board);
+  
+  return {
+    playerThreats: threats.player,
+    aiThreats: threats.ai,
+    playerMaxConnection: connections.player,
+    aiMaxConnection: connections.ai
+  };
 }
 
 // 生成棋盤狀態的嵌入向量
