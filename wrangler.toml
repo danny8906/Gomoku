@@ -1,0 +1,25 @@
+name = "gomoku-ai-game"
+main = "src/index.js"
+compatibility_date = "2024-09-10"
+
+[vars]
+ENVIRONMENT = "production"
+
+# 啟用 Cloudflare AI Workers
+[ai]
+binding = "AI"
+
+# 啟用 Vectorize 向量資料庫
+[[vectorize]]
+binding = "VECTORIZE"
+index_name = "gomoku-games"
+dimensions = 768
+metric = "cosine"
+
+# 背景自動訓練 Cron Triggers
+[triggers]
+crons = [
+  "* * * * *",    # 每分鐘執行輕量訓練
+  "0 * * * *"     # 每小時執行深度訓練
+]
+
