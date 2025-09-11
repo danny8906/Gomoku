@@ -241,7 +241,29 @@ class GomokuGame {
       board[row][col] = this.EMPTY;
     }
 
-    // 5. 評估所有其他位置
+    // 5. 新增：檢查是否需要阻擋玩家危險的三連
+    for (const [row, col] of moves) {
+      board[row][col] = this.PLAYER;
+      if (checkOpenThreeThreat(board, row, col, this.PLAYER)) {
+        board[row][col] = this.EMPTY;
+        console.log(`🚨 AI 阻擋玩家危險三連: (${row},${col})`);
+        return { row, col, blockThreeThreat: true, priority: 'block_three' };
+      }
+      board[row][col] = this.EMPTY;
+    }
+
+    // 6. 檢查 AI 是否能形成危險的三連
+    for (const [row, col] of moves) {
+      board[row][col] = this.AI;
+      if (checkOpenThreeThreat(board, row, col, this.AI)) {
+        board[row][col] = this.EMPTY;
+        console.log(`⚡ AI 形成危險三連: (${row},${col})`);
+        return { row, col, aiThreeThreat: true, priority: 'ai_three' };
+      }
+      board[row][col] = this.EMPTY;
+    }
+
+    // 7. 評估所有其他位置
     let bestScore = -Infinity;
     let bestMove = null;
 
@@ -455,8 +477,10 @@ ${gameKnowledge}
 2. 🛡️ 如果玩家即將五連，必須阻擋
 3. 🎯 如果能形成四連威脅，優先考慮
 4. ⚡ 阻擋玩家的四連威脅
-5. 📊 參考相似棋局的成功策略
-6. 🎪 形成多重威脅位置
+5. 🚨 阻擋玩家危險的開放三連（兩端開放或能延伸成四連）
+6. ⚡ 形成自己的危險三連威脅
+7. 📊 參考相似棋局的成功策略
+8. 🎪 形成多重威脅位置
 
 只回答座標，格式：行,列 (例如：7,8)`;
 
@@ -515,8 +539,10 @@ ${boardDescription}
 2. 🛡️ 黑子即將連5 → 必須阻擋
 3. 🎯 能連4子形成威脅 → 優先考慮
 4. ⚡ 阻擋黑子連4 → 防守
-5. 📈 連3子擴展 → 攻擊
-6. 🎪 中心位置 → 控制
+5. 🚨 阻擋黑子危險三連 → 預防性防守
+6. ⚡ 形成自己的危險三連 → 攻擊威脅
+7. 📈 連3子擴展 → 攻擊
+8. 🎪 中心位置 → 控制
 
 只回答座標：行,列`;
 
@@ -578,6 +604,88 @@ function parseAIResponse(response, board) {
   }
 }
 
+// 檢查開放三連威脅
+function checkOpenThreeThreat(board, row, col, player) {
+  const directions = [[0, 1], [1, 0], [1, 1], [1, -1]];
+  
+  for (const [dx, dy] of directions) {
+    let count = 1;
+    let openEnds = 0;
+    
+    // 檢查正方向
+    let r = row + dx, c = col + dy;
+    let positiveCount = 0;
+    while (r >= 0 && r < 15 && c >= 0 && c < 15 && board[r][c] === player) {
+      positiveCount++;
+      r += dx;
+      c += dy;
+    }
+    // 檢查正方向是否開放
+    if (r >= 0 && r < 15 && c >= 0 && c < 15 && board[r][c] === 0) {
+      openEnds++;
+    }
+    
+    // 檢查反方向
+    r = row - dx;
+    c = col - dy;
+    let negativeCount = 0;
+    while (r >= 0 && r < 15 && c >= 0 && c < 15 && board[r][c] === player) {
+      negativeCount++;
+      r -= dx;
+      c -= dy;
+    }
+    // 檢查反方向是否開放
+    if (r >= 0 && r < 15 && c >= 0 && c < 15 && board[r][c] === 0) {
+      openEnds++;
+    }
+    
+    count = 1 + positiveCount + negativeCount;
+    
+    // 如果是三連且兩端都開放，或者是三連且至少一端開放且能延伸到四連
+    if (count === 3 && openEnds >= 1) {
+      // 進一步檢查是否能形成危險的四連威脅
+      if (openEnds === 2 || canFormFourThreat(board, row, col, dx, dy, player, positiveCount, negativeCount)) {
+        return true;
+      }
+    }
+  }
+  
+  return false;
+}
+
+// 檢查是否能形成四連威脅
+function canFormFourThreat(board, row, col, dx, dy, player, positiveCount, negativeCount) {
+  // 檢查在開放端放置棋子後是否能形成四連
+  const checkPositions = [];
+  
+  // 檢查正方向的延伸位置
+  let r = row + dx * (positiveCount + 1);
+  let c = col + dy * (positiveCount + 1);
+  if (r >= 0 && r < 15 && c >= 0 && c < 15 && board[r][c] === 0) {
+    checkPositions.push([r, c]);
+  }
+  
+  // 檢查反方向的延伸位置
+  r = row - dx * (negativeCount + 1);
+  c = col - dy * (negativeCount + 1);
+  if (r >= 0 && r < 15 && c >= 0 && c < 15 && board[r][c] === 0) {
+    checkPositions.push([r, c]);
+  }
+  
+  // 模擬在這些位置放棋，看是否能形成四連
+  for (const [testR, testC] of checkPositions) {
+    board[testR][testC] = player;
+    const connections = countMaxConnection(board, testR, testC, player);
+    board[testR][testC] = 0; // 還原
+    
+    if (connections >= 4) {
+      return true;
+    }
+  }
+  
+  return false;
+}
+
 // 檢查關鍵移動（獲勝和阻擋）
 function checkCriticalMoves(board, game) {
   const moves = game.getPossibleMoves(board);
@@ -620,6 +728,28 @@ function checkCriticalMoves(board, game) {
     if (connections >= 4) {
       board[row][col] = game.EMPTY;
       return { row, col, type: '阻擋玩家四連', priority: 700 };
+    }
+    board[row][col] = game.EMPTY;
+  }
+  
+  // 5. 新增：檢查是否需要阻擋玩家危險的三連
+  for (const [row, col] of moves) {
+    board[row][col] = game.PLAYER;
+    if (checkOpenThreeThreat(board, row, col, game.PLAYER)) {
+      board[row][col] = game.EMPTY;
+      console.log(`🚨 AI 阻擋玩家危險三連: (${row},${col})`);
+      return { row, col, type: '阻擋玩家三連', priority: 600 };
+    }
+    board[row][col] = game.EMPTY;
+  }
+  
+  // 6. 檢查 AI 是否能形成危險的三連
+  for (const [row, col] of moves) {
+    board[row][col] = game.AI;
+    if (checkOpenThreeThreat(board, row, col, game.AI)) {
+      board[row][col] = game.EMPTY;
+      console.log(`⚡ AI 形成危險三連: (${row},${col})`);
+      return { row, col, type: 'AI三連威脅', priority: 500 };
     }
     board[row][col] = game.EMPTY;
   }
