@@ -365,7 +365,7 @@ class GomokuGame {
       }
     }
 
-    return moves.slice(0, 20); // 限制搜索範圍
+    return moves;
   }
 }
 
