@@ -5,56 +5,37 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     
-    // 處理 CORS
-    const corsHeaders = {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
-    };
-
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { headers: corsHeaders });
-    }
-
     // 路由處理
     if (url.pathname === '/') {
       return new Response(getGameHTML(), {
-        headers: { 
-          'Content-Type': 'text/html; charset=utf-8',
-          ...corsHeaders 
-        }
+        headers: { 'Content-Type': 'text/html; charset=utf-8' }
       });
     }
 
 
     if (url.pathname === '/api/move' && request.method === 'POST') {
+      let body;
       try {
-        const { board, playerMove } = await request.json();
-        const result = await handlePlayerMove(board, playerMove, env);
-        
-        return new Response(JSON.stringify(result), {
-          headers: { 
-            'Content-Type': 'application/json',
-            ...corsHeaders 
-          }
-        });
+        body = await request.json();
       } catch (error) {
-        return new Response(JSON.stringify({ error: '無效的請求' }), {
-          status: 400,
-          headers: { 
-            'Content-Type': 'application/json',
-            ...corsHeaders 
-          }
-        });
+        return jsonResponse({ error: '無效的 JSON 格式' }, 400);
+      }
+
+      const validationError = validateMoveRequest(body);
+      if (validationError) {
+        return jsonResponse({ error: validationError }, 400);
+      }
+
+      try {
+        const result = await handlePlayerMove(body.board, body.playerMove, env);
+        return jsonResponse(result);
+      } catch (error) {
+        console.error('處理 /api/move 失敗:', error);
+        return jsonResponse({ error: '伺服器內部錯誤，請重試' }, 500);
       }
     }
 
-
-
-    return new Response('404 Not Found', { 
-      status: 404,
-      headers: corsHeaders 
-    });
+    return new Response('404 Not Found', { status: 404 });
   },
 
   // 背景自動訓練 Cron 事件處理器
@@ -367,6 +348,55 @@ class GomokuGame {
 
     return moves;
   }
+}
+
+// JSON 回應輔助函數
+function jsonResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json' }
+  });
+}
+
+// 驗證 /api/move 請求內容，回傳錯誤訊息或 null
+function validateMoveRequest(body) {
+  if (!body || typeof body !== 'object') return '無效的請求格式';
+
+  const { board, playerMove } = body;
+
+  // 棋盤必須是 15x15，值只能是 0/1/2
+  if (!Array.isArray(board) || board.length !== 15) return '無效的棋盤';
+  for (const row of board) {
+    if (!Array.isArray(row) || row.length !== 15) return '無效的棋盤';
+    for (const cell of row) {
+      if (cell !== 0 && cell !== 1 && cell !== 2) return '無效的棋盤';
+    }
+  }
+
+  // 落點必須是合法整數座標
+  if (!playerMove ||
+      !Number.isInteger(playerMove.row) || !Number.isInteger(playerMove.col) ||
+      playerMove.row < 0 || playerMove.row >= 15 ||
+      playerMove.col < 0 || playerMove.col >= 15) {
+    return '無效的移動';
+  }
+
+  // 黑子（玩家）先手且伺服器每回合補上白子，玩家落子前雙方子數應相等
+  let playerCount = 0;
+  let aiCount = 0;
+  for (const row of board) {
+    for (const cell of row) {
+      if (cell === 1) playerCount++;
+      else if (cell === 2) aiCount++;
+    }
+  }
+  if (playerCount !== aiCount) return '棋盤狀態不一致';
+
+  // 已分出勝負的棋局不應再送出移動
+  const connections = analyzeConnections(board);
+  if (connections.player >= 5 || connections.ai >= 5) return '棋局已結束';
+
+  return null;
 }
 
 // 處理玩家移動 - 使用 Cloudflare AI
