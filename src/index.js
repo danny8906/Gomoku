@@ -514,12 +514,12 @@ ${gameKnowledge}
 
 只回答座標，格式：行,列 (例如：7,8)`;
 
-    const response = await env.AI.run('@cf/meta/llama-2-7b-chat-int8', {
+    const response = await env.AI.run('@cf/zai-org/glm-4.7-flash', {
       messages: [
         { role: 'system', content: '你是五子棋大師。優先考慮獲勝和阻擋，然後參考歷史經驗。只回答座標。' },
         { role: 'user', content: prompt }
       ],
-      max_tokens: 30,
+      max_tokens: 100,
       temperature: 0.1
     });
 
@@ -577,12 +577,12 @@ ${boardDescription}
 只回答座標：行,列`;
 
   try {
-    const response = await env.AI.run('@cf/meta/llama-2-7b-chat-int8', {
+    const response = await env.AI.run('@cf/zai-org/glm-4.7-flash', {
       messages: [
         { role: 'system', content: '你是五子棋AI。優先獲勝和阻擋。連續5個棋子獲勝。只回答座標。' },
         { role: 'user', content: prompt }
       ],
-      max_tokens: 20,
+      max_tokens: 100,
       temperature: 0.05
     });
 

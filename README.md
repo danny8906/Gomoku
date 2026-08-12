@@ -4,7 +4,7 @@
 
 ## ✨ 特色功能
 
-- 🤖 **Cloudflare AI + RAG 驅動** - 使用 Llama-2-7B 模型和檢索增強生成技術
+- 🤖 **Cloudflare AI + RAG 驅動** - 使用 GLM-4.7-Flash 模型和檢索增強生成技術
 - 🧠 **自動學習系統** - AI 自我對戰生成棋譜，持續改進策略
 - 📚 **向量化棋局檢索** - 使用 Vectorize 找出相似棋局，提供專家建議
 - ⏰ **定期自動訓練** - 每 6 小時輕量訓練，每天深度訓練
@@ -54,10 +54,10 @@ npm run deploy
 
 ### RAG 增強決策系統
 
-1. **棋局向量化** - 將棋盤狀態轉換為 384 維向量
+1. **棋局向量化** - 將棋盤狀態轉換為 768 維向量
 2. **相似棋局檢索** - 從 Vectorize 資料庫找出最相似的歷史棋局
 3. **專家知識融合** - 結合歷史棋譜的成功策略
-4. **LLM 決策** - 使用 Cloudflare AI (Llama-2-7B) 做出最終決策
+4. **LLM 決策** - 使用 Cloudflare AI (GLM-4.7-Flash) 做出最終決策
 
 ### 傳統演算法備援
 
@@ -80,7 +80,7 @@ npm run deploy
 ## 🛠️ 技術架構
 
 - **後端**: Cloudflare Workers (JavaScript)
-- **AI 模型**: Cloudflare AI (Llama-2-7B-Chat, BGE-Base-EN-v1.5)
+- **AI 模型**: Cloudflare AI (GLM-4.7-Flash, BGE-Base-EN-v1.5)
 - **向量資料庫**: Cloudflare Vectorize
 - **前端**: 原生 HTML/CSS/JavaScript
 - **部署**: Cloudflare Workers Platform
