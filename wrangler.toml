@@ -19,8 +19,8 @@ metric = "cosine"
 # 背景自動訓練 Cron Triggers
 [triggers]
 crons = [
-  "* * * * *",    # 每分鐘執行輕量訓練
-  "0 * * * *"     # 每小時執行深度訓練
+  "0 */6 * * *",   # 每 6 小時執行輕量訓練
+  "0 3 * * *"      # 每天 03:00 (UTC) 執行深度訓練
 ]
 
 [observability]

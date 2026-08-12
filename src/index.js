@@ -63,11 +63,11 @@ export default {
     console.log(`🤖 背景訓練開始: ${cron}`);
     
     try {
-      if (cron === '* * * * *') {
-        // 每分鐘執行輕量訓練
+      if (cron === '0 */6 * * *') {
+        // 每 6 小時執行輕量訓練
         await performLightTraining(env);
-      } else if (cron === '0 * * * *') {
-        // 每小時執行深度訓練
+      } else if (cron === '0 3 * * *') {
+        // 每天 03:00 (UTC) 執行深度訓練
         await performDeepTraining(env);
       }
       
@@ -1078,48 +1078,33 @@ function generateGameId() {
   return `gomoku_${timestamp}_${random}`;
 }
 
-// 輕量背景訓練 (每分鐘)
+// 輕量背景訓練（每 6 小時）
 async function performLightTraining(env) {
   console.log('🔄 開始輕量訓練...');
-  
+
   try {
-    // 1. AI 自我對戰生成新棋局
-    const newGames = await generateSelfPlayGames(env, 1); // 每分鐘生成 1 局自我對戰
-    
-    // 2. 將新棋局加入訓練數據
+    const newGames = await generateSelfPlayGames(env, 1);
+
     if (newGames.length > 0) {
       await uploadGamesToVectorize(newGames, env);
       console.log(`✅ 輕量訓練完成，新增 ${newGames.length} 局棋譜`);
     }
-    
-    // 3. 清理舊數據 (保持數據庫大小合理)
-    await cleanupOldTrainingData(env);
-    
   } catch (error) {
     console.error('❌ 輕量訓練失敗:', error);
   }
 }
 
-// 深度背景訓練 (每小時)
+// 深度背景訓練（每天）
 async function performDeepTraining(env) {
   console.log('🧠 開始深度訓練...');
-  
+
   try {
-    // 1. 分析現有棋譜數據
-    const analysis = await analyzeExistingGames(env);
-    
-    // 2. 生成更多高質量棋局
-    const newGames = await generateAdvancedTrainingGames(env, analysis, 3); // 每小時生成 3 局高質量棋譜
-    
-    // 3. 上傳新訓練數據
+    const newGames = await generateSelfPlayGames(env, 3);
+
     if (newGames.length > 0) {
       await uploadGamesToVectorize(newGames, env);
-      console.log(`✅ 深度訓練完成，新增 ${newGames.length} 局高質量棋譜`);
+      console.log(`✅ 深度訓練完成，新增 ${newGames.length} 局棋譜`);
     }
-    
-    // 4. 優化向量索引
-    await optimizeVectorIndex(env);
-    
   } catch (error) {
     console.error('❌ 深度訓練失敗:', error);
   }
@@ -1131,7 +1116,7 @@ async function generateSelfPlayGames(env, gameCount) {
   
   for (let i = 0; i < gameCount; i++) {
     try {
-      const game = await simulateAIvsAI(env);
+      const game = simulateAIvsAI();
       if (game) {
         games.push(game);
         console.log(`🎮 完成第 ${i + 1} 局 AI 自我對戰`);
@@ -1144,237 +1129,87 @@ async function generateSelfPlayGames(env, gameCount) {
   return games;
 }
 
-// 模擬 AI vs AI 對戰
-async function simulateAIvsAI(env) {
+// 模擬 AI vs AI 對戰（純傳統演算法，不消耗 Workers AI 額度與 subrequest）
+function simulateAIvsAI() {
   const game = new GomokuGame();
-  let board = Array(15).fill(null).map(() => Array(15).fill(0));
-  let currentPlayer = 1; // 1 = 第一個 AI, 2 = 第二個 AI
-  let moveCount = 0;
-  const maxMoves = 225; // 最大步數限制
-  
+  const board = Array(15).fill(null).map(() => Array(15).fill(0));
+  const startTime = Date.now();
+  const MAX_DURATION_MS = 30000; // 保護 cron 執行時間
+  const maxMoves = 225;
+
+  // 隨機開局增加棋譜多樣性（黑子先手，中心 5x5 內落 1~5 手）
+  const center = 7;
+  let currentPlayer = game.PLAYER;
+  const openingMoves = 1 + Math.floor(Math.random() * 3) * 2;
+  for (let i = 0; i < openingMoves; i++) {
+    const r = center - 2 + Math.floor(Math.random() * 5);
+    const c = center - 2 + Math.floor(Math.random() * 5);
+    if (board[r][c] === game.EMPTY) {
+      board[r][c] = currentPlayer;
+      currentPlayer = currentPlayer === game.PLAYER ? game.AI : game.PLAYER;
+    }
+  }
+
+  let moveCount = board.flat().filter(cell => cell !== game.EMPTY).length;
+
   while (moveCount < maxMoves) {
-    try {
-      // 獲取 AI 移動
-      let aiMove;
-      if (Math.random() > 0.5) {
-        // 50% 機率使用 RAG 增強 AI
-        aiMove = await getAIMoveWithCloudflareAI(board, env);
-      } else {
-        // 50% 機率使用傳統 AI (增加多樣性)
-        aiMove = game.getAIMove(board);
+    if (Date.now() - startTime > MAX_DURATION_MS) {
+      console.log('自我對戰超時，捨棄本局');
+      return null;
+    }
+
+    // 20% 隨機手引入變化，避免兩個防守型 AI 互相封鎖導致 225 手平局
+    let aiMove = null;
+    if (Math.random() < 0.2) {
+      const candidates = game.getPossibleMoves(board);
+      if (candidates.length > 0) {
+        const [r, c] = candidates[Math.floor(Math.random() * candidates.length)];
+        aiMove = { row: r, col: c };
       }
-      
-      if (!aiMove || board[aiMove.row][aiMove.col] !== 0) {
-        console.log('AI 移動無效，結束對戰');
-        break;
-      }
-      
-      // 執行移動
-      board[aiMove.row][aiMove.col] = currentPlayer;
-      moveCount++;
-      
-      // 檢查獲勝
-      if (game.checkWin(board, aiMove.row, aiMove.col, currentPlayer)) {
-        const winner = currentPlayer === 1 ? 'ai' : 'player'; // 模擬不同角色
-        const strategy = analyzeGameStrategy(board, winner);
-        
-        return {
-          board: JSON.parse(JSON.stringify(board)),
-          winner: winner,
-          strategy: `自我對戰, ${strategy}, 第${moveCount}手`
-        };
-      }
-      
-      // 切換玩家
-      currentPlayer = currentPlayer === 1 ? 2 : 1;
-      
-    } catch (error) {
-      console.error('AI 對戰步驟失敗:', error);
+    }
+
+    if (!aiMove) {
+      // getAIMove 固定以白子(2)視角思考，輪到黑子時先翻轉盤面再求最佳手
+      const thinkingBoard = currentPlayer === game.AI ? board : swapBoardPerspective(board);
+      aiMove = game.getAIMove(thinkingBoard);
+    }
+
+    if (!aiMove || board[aiMove.row][aiMove.col] !== game.EMPTY) {
       break;
     }
-  }
-  
-  // 如果沒有獲勝者，分析局面決定勝負
-  const analysis = analyzeConnections(board);
-  const winner = analysis.ai >= analysis.player ? 'ai' : 'player';
-  const strategy = analyzeGameStrategy(board, winner);
-  
-  return {
-    board: JSON.parse(JSON.stringify(board)),
-    winner: winner,
-    strategy: `自我對戰平局, ${strategy}, 第${moveCount}手`
-  };
-}
 
-// 分析現有棋譜數據
-async function analyzeExistingGames(env) {
-  try {
-    // 這裡可以查詢 Vectorize 中的數據進行分析
-    // 由於 Vectorize 主要用於向量搜索，我們簡化分析
-    return {
-      totalGames: 100, // 估計值
-      winRate: { ai: 0.6, player: 0.4 },
-      commonStrategies: ['中心控制', '連線攻擊', '防守反擊']
-    };
-  } catch (error) {
-    console.error('分析現有棋譜失敗:', error);
-    return { totalGames: 0, winRate: { ai: 0.5, player: 0.5 }, commonStrategies: [] };
-  }
-}
+    board[aiMove.row][aiMove.col] = currentPlayer;
+    moveCount++;
 
-// 生成高質量訓練棋局
-async function generateAdvancedTrainingGames(env, analysis, gameCount) {
-  const games = [];
-  
-  // 根據分析結果生成特定類型的棋局
-  for (let i = 0; i < gameCount; i++) {
-    try {
-      let game;
-      
-      if (i % 3 === 0) {
-        // 生成開局變化
-        game = await generateOpeningVariation(env);
-      } else if (i % 3 === 1) {
-        // 生成中盤戰術
-        game = await generateMidgamePattern(env);
-      } else {
-        // 生成終局技巧
-        game = await generateEndgamePattern(env);
-      }
-      
-      if (game) {
-        games.push(game);
-      }
-    } catch (error) {
-      console.error(`生成高質量棋局 ${i + 1} 失敗:`, error);
+    if (game.checkWin(board, aiMove.row, aiMove.col, currentPlayer)) {
+      // 與真實對局一致的標籤：黑子(1)=player、白子(2)=ai
+      const winner = currentPlayer === game.PLAYER ? 'player' : 'ai';
+      const strategy = analyzeGameStrategy(board, winner);
+
+      return {
+        board: board,
+        winner: winner,
+        strategy: `自我對戰, ${strategy}, 第${moveCount}手`
+      };
     }
+
+    currentPlayer = currentPlayer === game.PLAYER ? game.AI : game.PLAYER;
   }
-  
-  return games;
+
+  // 未分出勝負的棋局不寫入資料庫，避免錯誤標籤污染訓練資料
+  console.log(`自我對戰未分出勝負（${moveCount} 手），跳過儲存`);
+  return null;
 }
 
-// 生成開局變化
-async function generateOpeningVariation(env) {
-  // 創建一個經典開局的變化
-  const board = Array(15).fill(null).map(() => Array(15).fill(0));
-  
-  // 花月開局的變化
-  const center = 7;
-  board[center][center] = 1;
-  board[center][center + 1] = 2;
-  board[center + 1][center] = 1;
-  board[center - 1][center + 1] = 2;
-  
-  // 添加一些隨機變化
-  addRandomMoves(board, 3 + Math.floor(Math.random() * 4));
-  
-  return {
-    board: board,
-    winner: Math.random() > 0.5 ? 'ai' : 'player',
-    strategy: '開局變化, 花月系統, 背景訓練'
-  };
-}
-
-// 生成中盤戰術
-async function generateMidgamePattern(env) {
-  const board = Array(15).fill(null).map(() => Array(15).fill(0));
-  
-  // 創建一個中盤戰術局面
-  const patterns = [
-    // 四三勝模式
-    [[6,6,1], [6,7,1], [6,8,1], [7,6,2], [7,7,2], [8,6,1]],
-    // 雙三勝模式  
-    [[7,5,1], [7,6,1], [7,8,1], [6,7,2], [8,7,2], [9,7,1]],
-    // 連線攻擊模式
-    [[7,4,1], [7,5,1], [7,6,1], [6,5,2], [8,5,2], [7,7,1]]
-  ];
-  
-  const pattern = patterns[Math.floor(Math.random() * patterns.length)];
-  pattern.forEach(([r, c, player]) => {
-    if (r >= 0 && r < 15 && c >= 0 && c < 15) {
-      board[r][c] = player;
-    }
-  });
-  
-  // 添加更多變化
-  addRandomMoves(board, 5 + Math.floor(Math.random() * 5));
-  
-  return {
-    board: board,
-    winner: Math.random() > 0.5 ? 'ai' : 'player',
-    strategy: '中盤戰術, 多重威脅, 背景訓練'
-  };
-}
-
-// 生成終局技巧
-async function generateEndgamePattern(env) {
-  const board = Array(15).fill(null).map(() => Array(15).fill(0));
-  
-  // 創建一個接近結束的局面
-  addRandomMoves(board, 15 + Math.floor(Math.random() * 10));
-  
-  // 確保有一些連線機會
-  const center = 7;
-  for (let i = 0; i < 3; i++) {
-    if (board[center + i][center] === 0) {
-      board[center + i][center] = 1;
-    }
-  }
-  
-  return {
-    board: board,
-    winner: Math.random() > 0.5 ? 'ai' : 'player',
-    strategy: '終局技巧, 精確計算, 背景訓練'
-  };
-}
-
-// 清理舊訓練數據
-async function cleanupOldTrainingData(env) {
-  try {
-    console.log('🧹 清理舊訓練數據...');
-    // 這裡可以實作數據清理邏輯
-    // Vectorize 目前不支援直接刪除，所以我們記錄即可
-    console.log('✅ 數據清理完成');
-  } catch (error) {
-    console.error('數據清理失敗:', error);
-  }
-}
-
-// 優化向量索引
-async function optimizeVectorIndex(env) {
-  try {
-    console.log('⚡ 優化向量索引...');
-    // 這裡可以實作索引優化邏輯
-    console.log('✅ 索引優化完成');
-  } catch (error) {
-    console.error('索引優化失敗:', error);
-  }
-}
-
-// 添加隨機移動到棋盤 (用於生成訓練數據)
-function addRandomMoves(board, count) {
-  const emptyCells = [];
-  
-  // 找出所有空位
-  for (let i = 0; i < 15; i++) {
-    for (let j = 0; j < 15; j++) {
-      if (board[i][j] === 0) {
-        emptyCells.push([i, j]);
-      }
-    }
-  }
-  
-  // 隨機添加棋子
-  for (let i = 0; i < count && emptyCells.length > 0; i++) {
-    const randomIndex = Math.floor(Math.random() * emptyCells.length);
-    const [row, col] = emptyCells[randomIndex];
-    
-    // 隨機選擇玩家或 AI
-    board[row][col] = Math.random() > 0.5 ? 1 : 2;
-    
-    // 移除已使用的位置
-    emptyCells.splice(randomIndex, 1);
-  }
+// 翻轉棋盤視角（1↔2 互換），讓固定白子視角的演算法能替黑方思考
+function swapBoardPerspective(board) {
+  return board.map(row =>
+    row.map(cell => {
+      if (cell === 1) return 2;
+      if (cell === 2) return 1;
+      return 0;
+    })
+  );
 }
 
 // 簡化的棋局上傳函數 (僅供背景訓練使用)
@@ -1618,7 +1453,7 @@ function getGameHTML() {
         <div class="game-info">
             <div class="status" id="status">你的回合 - 點擊棋盤下棋</div>
             <div>你是黑子 ⚫ | AI 是白子 ⚪</div>
-            <div id="ai-status" class="ai-status">🤖 Cloudflare AI + RAG + 高頻自動學習</div>
+            <div id="ai-status" class="ai-status">🤖 Cloudflare AI + RAG + 自動學習</div>
         </div>
         
         <div class="board" id="board"></div>
@@ -1763,7 +1598,7 @@ function getGameHTML() {
                         this.playerTurn = true;
                         this.isProcessing = false;
                         this.updateStatus('你的回合 - 點擊棋盤下棋');
-                        this.updateAIStatus('🤖 Cloudflare AI + RAG + 高頻自動學習');
+                        this.updateAIStatus('🤖 Cloudflare AI + RAG + 自動學習');
                         this.updateCellStates(); // 重新啟用空格子
                     }
                     
@@ -1813,7 +1648,7 @@ function getGameHTML() {
                 this.initBoard();
                 this.renderBoard();
                 this.updateStatus('你的回合 - 點擊棋盤下棋');
-                this.updateAIStatus('🤖 Cloudflare AI + RAG + 高頻自動學習');
+                this.updateAIStatus('🤖 Cloudflare AI + RAG + 自動學習');
             }
         }
         
