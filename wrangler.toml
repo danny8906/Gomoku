@@ -9,12 +9,11 @@ ENVIRONMENT = "production"
 [ai]
 binding = "AI"
 
-# 啟用 Vectorize 向量資料庫
+# 啟用 Vectorize 向量資料庫（768 維，對應 bge-base-en-v1.5；
+# 獨立索引，避免與 gomoku-cf 的 1024 維 gomoku-games 索引互撞）
 [[vectorize]]
 binding = "VECTORIZE"
-index_name = "gomoku-games"
-dimensions = 768
-metric = "cosine"
+index_name = "gomoku-ai-games"
 
 # 背景自動訓練 Cron Triggers
 [triggers]
