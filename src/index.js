@@ -514,7 +514,7 @@ ${gameKnowledge}
 
 只回答座標，格式：行,列 (例如：7,8)`;
 
-    const response = await env.AI.run('@cf/zai-org/glm-4.7-flash', {
+    const response = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
       messages: [
         { role: 'system', content: '你是五子棋大師。優先考慮獲勝和阻擋，然後參考歷史經驗。只回答座標。' },
         { role: 'user', content: prompt }
@@ -526,6 +526,10 @@ ${gameKnowledge}
     // 解析 AI 回應
     const rawResponse = response?.response ?? response?.choices?.[0]?.message?.content ?? '';
     const aiResponse = String(rawResponse).trim();
+    console.log('LLM 原始回應:', aiResponse.slice(0, 200) || '(空字串)');
+    if (!aiResponse) {
+      console.log('LLM 回應欄位:', JSON.stringify(Object.keys(response || {})));
+    }
     const coords = parseAIResponse(aiResponse, board);
     
     if (coords && board[coords.row][coords.col] === 0) {
@@ -578,7 +582,7 @@ ${boardDescription}
 只回答座標：行,列`;
 
   try {
-    const response = await env.AI.run('@cf/zai-org/glm-4.7-flash', {
+    const response = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
       messages: [
         { role: 'system', content: '你是五子棋AI。優先獲勝和阻擋。連續5個棋子獲勝。只回答座標。' },
         { role: 'user', content: prompt }
@@ -589,6 +593,10 @@ ${boardDescription}
 
     const rawResponse = response?.response ?? response?.choices?.[0]?.message?.content ?? '';
     const aiResponse = String(rawResponse).trim();
+    console.log('LLM 原始回應:', aiResponse.slice(0, 200) || '(空字串)');
+    if (!aiResponse) {
+      console.log('LLM 回應欄位:', JSON.stringify(Object.keys(response || {})));
+    }
     const coords = parseAIResponse(aiResponse, board);
     
     if (coords && board[coords.row][coords.col] === 0) {
