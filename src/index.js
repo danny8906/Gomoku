@@ -519,12 +519,13 @@ ${gameKnowledge}
         { role: 'system', content: '你是五子棋大師。優先考慮獲勝和阻擋，然後參考歷史經驗。只回答座標。' },
         { role: 'user', content: prompt }
       ],
-      max_tokens: 100,
+      max_tokens: 256,
       temperature: 0.1
     });
 
     // 解析 AI 回應
-    const aiResponse = response.response.trim();
+    const rawResponse = response?.response ?? response?.choices?.[0]?.message?.content ?? '';
+    const aiResponse = String(rawResponse).trim();
     const coords = parseAIResponse(aiResponse, board);
     
     if (coords && board[coords.row][coords.col] === 0) {
@@ -582,11 +583,12 @@ ${boardDescription}
         { role: 'system', content: '你是五子棋AI。優先獲勝和阻擋。連續5個棋子獲勝。只回答座標。' },
         { role: 'user', content: prompt }
       ],
-      max_tokens: 100,
+      max_tokens: 256,
       temperature: 0.05
     });
 
-    const aiResponse = response.response.trim();
+    const rawResponse = response?.response ?? response?.choices?.[0]?.message?.content ?? '';
+    const aiResponse = String(rawResponse).trim();
     const coords = parseAIResponse(aiResponse, board);
     
     if (coords && board[coords.row][coords.col] === 0) {
